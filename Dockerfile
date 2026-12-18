@@ -23,7 +23,7 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=10s \
     CMD curl --fail --silent http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["gateway"]
 
-FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS inference-build
+FROM nvidia/cuda:13.5.1-devel-ubuntu24.04 AS inference-build
 COPY --from=toolchain /usr/local/cargo /usr/local/cargo
 COPY --from=toolchain /usr/local/rustup /usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
@@ -40,7 +40,7 @@ COPY cli cli
 COPY inference inference
 RUN cargo build --release --locked -p inference --features cuda
 
-FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04 AS inference
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04 AS inference
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=inference-build /src/target/release/inference /usr/local/bin/inference
