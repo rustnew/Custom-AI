@@ -233,3 +233,82 @@ fn rejects_invalid_upstream_and_empty_or_malformed_api_keys() {
         assert!(gateway::app("http://localhost:8000", Some(key)).is_err());
     }
 }
+
+#[tokio::test]
+async fn admission_limit_is_held_for_the_stream_and_released_on_disconnect() {
+    let upstream = Upstream::start(Router::new().fallback(|| async {
+        Body::from_stream(stream::pending::<Result<&'static str, Infallible>>())
+    }))
+    .await;
+    let app = gateway::app_with_options(
+        &upstream.url,
+        None,
+        gateway::config::AppOptions {
+            max_in_flight: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let request = || {
+        Request::get("/v1/chat/completions")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let first = app.clone().oneshot(request()).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let rejected = app.clone().oneshot(request()).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(rejected.headers()["retry-after"], "1");
+    drop(first);
+    let next = app.oneshot(request()).await.unwrap();
+    assert_eq!(next.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn header_timeout_releases_admission_capacity() {
+    let upstream = Upstream::start(Router::new().fallback(|| async {
+        std::future::pending::<()>().await;
+        "unreachable"
+    }))
+    .await;
+    let app = gateway::app_with_options(
+        &upstream.url,
+        None,
+        gateway::config::AppOptions {
+            max_in_flight: 1,
+            response_header_timeout: Duration::from_millis(20),
+        },
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let response = app
+            .clone()
+            .oneshot(Request::get("/v1/models").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    }
+}
+
+#[tokio::test]
+async fn metrics_detect_an_unready_engine_without_including_secret_values() {
+    let upstream = Upstream::start(
+        Router::new().route("/health", get(|| async { StatusCode::SERVICE_UNAVAILABLE })),
+    )
+    .await;
+    let response = gateway::app(&upstream.url, Some("private-key"))
+        .unwrap()
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = String::from_utf8(
+        to_bytes(response.into_body(), 16384)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(text.contains("custom_ai_gateway_upstream_ready 0"));
+    assert!(!text.contains("private-key"));
+}

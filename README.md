@@ -7,6 +7,15 @@ Client → gateway Rust :8080 → moteur :8000 → Quadro RTX 5000
                              Candle ou vLLM
 ```
 
+## Premier profil de production
+
+Le [guide d'exploitation](docs/production.md) décrit le déploiement sur serveur
+GPU avec Docker Compose, Caddy pour HTTPS, Prometheus et Grafana. Il inclut les
+secrets par fichiers, les logs JSON, les limites de concurrence, la supervision,
+la livraison et le retour arrière. Les images sont définies dans le Dockerfile ;
+les contrôles de code et de configuration sont décrits dans `.github/workflows`.
+Le démarrage complet des conteneurs avec GPU et HTTPS reste à valider sur la cible.
+
 ## Démarrage local en Rust
 
 Prérequis : Linux, Rust, pilote NVIDIA fonctionnel (`nvidia-smi`) et CUDA Toolkit 12.8 (`nvcc --version`). Les poids du modèle restent dans leur dossier existant. Aucun environnement Python, Docker ou Kubernetes n'est nécessaire pour ce mode.
@@ -274,9 +283,10 @@ Les tests de la gateway ouvrent des sockets de boucle locale. La feature CUDA es
 - [x] Première génération réelle en français sur le GPU avec Candle.
 - [x] Génération réelle et streaming via la gateway intégrée.
 - [ ] Installation complète et validation GPU du chemin vLLM (droits Docker et téléchargements à terminer).
-- [ ] Construction de l'image de la gateway.
+- [x] Définition des images de la gateway et du moteur Candle CUDA (construction à valider avec Docker).
 - [ ] Cluster k3s avec GPU NVIDIA et déploiement vérifié.
-- [ ] Métriques et limitation de débit dans la gateway.
+- [x] Métriques Prometheus et limite de concurrence dans la gateway.
+- [ ] Quotas de débit par utilisateur.
 
 Validation locale du 23 novembre 2026 : réponse JSON « Bonjour. », flux SSE
 « Un, deux, trois, quatre, cinq. », requête répétée identique après réinitialisation

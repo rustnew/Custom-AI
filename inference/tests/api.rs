@@ -7,6 +7,27 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn starting_worker_is_unready_and_rejects_generation_until_model_loads() {
+    let (jobs, _queue) = mpsc::channel(8);
+    let status = inference::worker::WorkerStatus::starting();
+    let app = inference::router_with_status(jobs, "qwen3-4b-instruct".into(), 4096, status.clone());
+    let response = app
+        .clone()
+        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let response = app.clone().oneshot(request(false)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    status.mark_ready();
+    let response = app
+        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 fn request(stream: bool) -> Request<Body> {
     Request::post("/v1/chat/completions").header("content-type", "application/json")
         .body(Body::from(json!({"model":"qwen3-4b-instruct","messages":[{"role":"user","content":"Bonjour"}],"temperature":0,"stream":stream}).to_string())).unwrap()

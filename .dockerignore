@@ -1,0 +1,9 @@
+.git
+target
+.local
+.env
+.env.*
+**/*.safetensors
+**/*.gguf
+**/__pycache__
+benchmarks

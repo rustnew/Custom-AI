@@ -78,8 +78,12 @@ pub async fn serve(options: &Serve) -> Result<()> {
         "la gateway et vLLM doivent utiliser des ports différents"
     );
     let upstream = format!("http://127.0.0.1:{}", options.upstream_port);
-    let api_key = std::env::var("GATEWAY_API_KEY").ok();
-    let app = gateway::app(&upstream, api_key.as_deref())?;
+    let api_key = gateway::config::api_key_from_env()?;
+    let app = gateway::app_with_options(
+        &upstream,
+        api_key.as_deref(),
+        gateway::config::AppOptions::from_env()?,
+    )?;
     let listener = TcpListener::bind(options.bind)
         .await
         .with_context(|| format!("adresse de la gateway indisponible : {}", options.bind))?;
@@ -142,8 +146,7 @@ pub async fn serve(options: &Serve) -> Result<()> {
 }
 
 async fn axum_server(listener: TcpListener, app: axum::Router) -> Result<()> {
-    axum::serve(listener, app)
-        .with_graceful_shutdown(gateway::shutdown_signal())
+    gateway::serve(listener, app)
         .await
         .context("arrêt de la gateway")
 }

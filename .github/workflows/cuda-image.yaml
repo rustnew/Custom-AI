@@ -1,0 +1,19 @@
+name: Build CUDA image
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Candle for the Turing GPU (does not require a GPU at build time)
+        run: docker build --target inference --build-arg CUDA_COMPUTE_CAP=75 --tag custom-ai/inference:ci .
+      - name: Verify CUDA binary and non-root runtime
+        run: |
+          docker run --rm --runtime=runc -e NVIDIA_VISIBLE_DEVICES=void custom-ai/inference:ci --help
+          test "$(docker image inspect --format '{{.Config.User}}' custom-ai/inference:ci)" = '10001:10001'

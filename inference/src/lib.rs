@@ -142,7 +142,7 @@ async fn chat(
     if state.status.is_recovering() {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "moteur en cours de récupération",
+            "moteur en cours d'initialisation ou de récupération",
         );
     }
     let Json(request) = match request {

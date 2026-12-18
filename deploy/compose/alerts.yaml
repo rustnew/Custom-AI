@@ -1,0 +1,24 @@
+groups:
+  - name: custom-ai
+    rules:
+      - alert: CustomAiMetricsUnavailable
+        expr: up{job="custom-ai"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: La gateway Custom AI ne répond plus au collecteur de métriques.
+      - alert: CustomAiServerErrors
+        expr: sum(rate(custom_ai_gateway_responses_total{status_class="5xx"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Custom AI renvoie des erreurs HTTP 5xx de façon prolongée.
+      - alert: CustomAiEngineNotReady
+        expr: custom_ai_gateway_upstream_ready == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: La gateway répond mais le moteur d'inférence reste indisponible.

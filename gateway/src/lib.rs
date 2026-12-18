@@ -6,18 +6,35 @@ use axum::{
     body::{Body, Bytes},
     extract::{OriginalUri, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware,
     response::{IntoResponse, Response},
     routing::{any, get},
 };
+use futures_util::StreamExt;
+
+pub mod config;
+mod metrics;
+use config::AppOptions;
 
 struct AppState {
     client: reqwest::Client,
     upstream: String,
     authorization: Option<HeaderValue>,
+    options: AppOptions,
+    permits: Arc<tokio::sync::Semaphore>,
 }
 
 /// Construit la gateway sans ouvrir de socket, afin de pouvoir la tester.
 pub fn app(upstream: &str, api_key: Option<&str>) -> Result<Router> {
+    app_with_options(upstream, api_key, AppOptions::default())
+}
+
+pub fn app_with_options(
+    upstream: &str,
+    api_key: Option<&str>,
+    options: AppOptions,
+) -> Result<Router> {
+    options.validate()?;
     let url = reqwest::Url::parse(upstream).context("VLLM_UPSTREAM_URL invalide")?;
     ensure!(
         matches!(url.scheme(), "http" | "https")
@@ -45,30 +62,64 @@ pub fn app(upstream: &str, api_key: Option<&str>) -> Result<Router> {
             .build()?,
         upstream: url.as_str().trim_end_matches('/').to_owned(),
         authorization,
+        permits: Arc::new(tokio::sync::Semaphore::new(options.max_in_flight)),
+        options,
     });
+
+    let metrics = Arc::new(metrics::Metrics::default());
+    let metrics_state = state.clone();
+    let api =
+        Router::new()
+            .route("/v1/{*path}", any(proxy))
+            .route_layer(middleware::from_fn_with_state(
+                metrics.clone(),
+                metrics::observe,
+            ));
 
     Ok(Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
-        .route("/v1/{*path}", any(proxy))
+        .route(
+            "/metrics",
+            get(move || {
+                let metrics = metrics.clone();
+                let state = metrics_state.clone();
+                async move {
+                    let ready = u8::from(upstream_ready(&state).await);
+                    (
+                        [(
+                            header::CONTENT_TYPE,
+                            "text/plain; version=0.0.4; charset=utf-8",
+                        )],
+                        format!("{}# HELP custom_ai_gateway_upstream_ready Whether the inference engine is ready.\n# TYPE custom_ai_gateway_upstream_ready gauge\ncustom_ai_gateway_upstream_ready {ready}\n", metrics.render()),
+                    )
+                }
+            }),
+        )
+        .merge(api)
         .with_state(state))
 }
 
 async fn ready(State(state): State<Arc<AppState>>) -> Response {
-    match state
+    if upstream_ready(&state).await {
+        "ok".into_response()
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "inference upstream not ready",
+        )
+            .into_response()
+    }
+}
+
+async fn upstream_ready(state: &AppState) -> bool {
+    state
         .client
         .get(format!("{}/health", state.upstream))
         .timeout(Duration::from_secs(3))
         .send()
         .await
-    {
-        Ok(response) if response.status().is_success() => "ok".into_response(),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "inference upstream not ready",
-        )
-            .into_response(),
-    }
+        .is_ok_and(|response| response.status().is_success())
 }
 
 async fn proxy(
@@ -89,6 +140,15 @@ async fn proxy(
             .into_response();
     }
 
+    let Ok(permit) = state.permits.clone().try_acquire_owned() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, "1")],
+            "gateway concurrency limit reached",
+        )
+            .into_response();
+    };
+
     // OriginalUri préserve les échappements du chemin et les paramètres d'URL.
     let path = uri.path_and_query().map_or("/", |value| value.as_str());
     let url = format!("{}{path}", state.upstream);
@@ -100,19 +160,66 @@ async fn proxy(
         }
     }
 
-    match request.send().await {
+    let upstream =
+        match tokio::time::timeout(state.options.response_header_timeout, request.send()).await {
+            Ok(result) => result,
+            Err(_) => {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "inference response headers timed out",
+                )
+                    .into_response();
+            }
+        };
+    match upstream {
         Ok(upstream) => {
             let status = upstream.status();
             let mut headers = upstream.headers().clone();
             remove_connection_headers(&mut headers);
-            let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+            // Keep the admission permit until the stream ends or the client disconnects.
+            let body = futures_util::stream::unfold(
+                (upstream.bytes_stream(), permit),
+                |(mut stream, permit)| async move {
+                    stream.next().await.map(|chunk| (chunk, (stream, permit)))
+                },
+            );
+            let mut response = Response::new(Body::from_stream(body));
             *response.status_mut() = status;
             *response.headers_mut() = headers;
             response
         }
         Err(error) => {
-            tracing::error!(%error, "upstream request failed");
+            tracing::error!(
+                connect_error = error.is_connect(),
+                timeout = error.is_timeout(),
+                "upstream request failed"
+            );
             (StatusCode::BAD_GATEWAY, "inference upstream unreachable").into_response()
+        }
+    }
+}
+
+/// Stop accepting connections, then allow active responses at most 30 seconds.
+pub async fn serve(listener: tokio::net::TcpListener, app: Router) -> Result<()> {
+    use std::future::IntoFuture;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let mut server = Box::pin(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = stopped.wait_for(|value| *value).await;
+            })
+            .into_future(),
+    );
+    tokio::select! {
+        result = &mut server => return result.context("serveur HTTP interrompu"),
+        () = shutdown_signal() => {},
+    }
+    let _ = stop.send(true);
+    match tokio::time::timeout(Duration::from_secs(30), &mut server).await {
+        Ok(result) => result.context("arrêt HTTP"),
+        Err(_) => {
+            tracing::warn!("délai de drainage HTTP dépassé");
+            Ok(())
         }
     }
 }

@@ -1,0 +1,129 @@
+name: custom-ai
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: 20m
+    max-file: "5"
+
+services:
+  inference:
+    image: ${CUSTOM_AI_IMAGE:-custom-ai/inference:local}
+    build:
+      context: ../..
+      target: inference
+      args:
+        CUDA_COMPUTE_CAP: ${CUDA_COMPUTE_CAP:-75}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp:size=64m,mode=1777]
+    environment:
+      GATEWAY_API_KEY_FILE: /run/secrets/gateway_api_key
+      GATEWAY_REQUIRE_API_KEY: "true"
+      GATEWAY_MAX_IN_FLIGHT: ${GATEWAY_MAX_IN_FLIGHT:-9}
+      GATEWAY_HEADER_TIMEOUT_SECONDS: ${GATEWAY_HEADER_TIMEOUT_SECONDS:-600}
+      RUST_LOG: ${RUST_LOG:-info}
+    command:
+      - --model
+      - /models
+      - --bind
+      - 0.0.0.0:8080
+      - --max-model-len
+      - ${MAX_MODEL_LEN:-28672}
+      - --prefix-cache-tokens
+      - ${PREFIX_CACHE_TOKENS:-2048}
+    volumes:
+      - type: bind
+        source: ${MODEL_PATH:?Définir MODEL_PATH}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [gateway_api_key]
+    stop_grace_period: 45s
+    mem_limit: 20g
+    pids_limit: 512
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks: [backend]
+    logging: *logging
+
+  caddy:
+    image: ${CADDY_IMAGE:?Définir CADDY_IMAGE avec une version ou un digest}
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Définir DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?Définir ACME_EMAIL}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      inference:
+        condition: service_healthy
+    networks: [edge, backend]
+    logging: *logging
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:?Définir PROMETHEUS_IMAGE avec une version ou un digest}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=5GB
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ./alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - prometheus_data:/prometheus
+    networks: [backend]
+    logging: *logging
+
+  grafana:
+    image: ${GRAFANA_IMAGE:?Définir GRAFANA_IMAGE avec une version ou un digest}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    secrets: [grafana_admin_password]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [backend]
+    logging: *logging
+
+secrets:
+  gateway_api_key:
+    file: ${API_KEY_PATH:?Définir API_KEY_PATH}
+  grafana_admin_password:
+    file: ${GRAFANA_PASSWORD_PATH:?Définir GRAFANA_PASSWORD_PATH}
+
+networks:
+  edge:
+  backend:
+    internal: true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  prometheus_data:
+  grafana_data:

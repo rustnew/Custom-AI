@@ -65,9 +65,9 @@ impl Engine {
         // pendant la construction ; les tenseurs sont ensuite copiés sur le GPU.
         let builder = unsafe { VarBuilder::from_mmaped_safetensors(&files, DType::F16, &device)? };
         let model = ModelForCausalLM::new(&config, builder)?;
-        println!(
-            "Qwen3 chargé sur CUDA en float16 ({:.2}s)",
-            started.elapsed().as_secs_f64()
+        tracing::info!(
+            load_seconds = started.elapsed().as_secs_f64(),
+            "Qwen3 chargé sur CUDA en float16"
         );
         Ok(Self {
             model,
@@ -201,10 +201,12 @@ impl Engine {
             tokens: count,
             reason,
         });
-        println!(
-            "Génération : {} tokens, {:.2}s, fin={reason}, préfixe réutilisé={cached_tokens}",
-            count,
-            started.elapsed().as_secs_f64()
+        tracing::info!(
+            completion_tokens = count,
+            generation_seconds = started.elapsed().as_secs_f64(),
+            finish_reason = reason,
+            cached_tokens,
+            "génération terminée"
         );
         Ok(())
     }

@@ -18,6 +18,14 @@ pub trait Generator {
 pub struct WorkerStatus(Arc<AtomicBool>);
 
 impl WorkerStatus {
+    pub fn starting() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub fn mark_ready(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
     pub fn is_recovering(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
