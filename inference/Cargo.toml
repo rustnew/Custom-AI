@@ -24,7 +24,7 @@ tracing = "0.1.44"
 candle-core = { version = "=0.11.0", features = ["cuda"], optional = true }
 candle-nn = { version = "=0.11.0", features = ["cuda"], optional = true }
 candle-transformers = { version = "=0.11.0", features = ["cuda"], optional = true }
-tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"], optional = true }
+tokenizers = { version = "=0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
