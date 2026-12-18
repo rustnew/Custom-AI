@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build Candle for the Turing GPU (does not require a GPU at build time)
         run: docker build --target inference --build-arg CUDA_COMPUTE_CAP=75 --tag custom-ai/inference:ci .
       - name: Verify CUDA binary and non-root runtime

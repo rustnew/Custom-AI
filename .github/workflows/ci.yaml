@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the project Rust toolchain
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build standalone gateway image
         run: docker build --target gateway --tag custom-ai/gateway:ci .
       - name: Verify the real gateway entry point
